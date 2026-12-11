@@ -54,3 +54,4 @@ foreach ($scenario in 'check','deploy','failed','same-host','invalid-sha') {
     }
     Write-Output "OK $scenario"
 }
+exit 0

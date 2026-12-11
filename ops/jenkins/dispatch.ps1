@@ -22,6 +22,8 @@ $headers = @{
 }
 $env:GCM_INTERACTIVE = 'Never'
 $env:GIT_TERMINAL_PROMPT = '0'
+# Use the operator's persisted Git configuration in a noninteractive agent.
+$env:GIT_CONFIG_COUNT = '0'
 $auth = ("protocol=https" + [char]10 + "host=github.com" + [char]10 + "path=$repo.git" + [char]10 + [char]10) | git credential fill
 if ($LASTEXITCODE -ne 0) { throw 'Falta el acceso de Git para este repositorio en Windows.' }
 $password = $auth | Where-Object { $_ -like 'password=*' } | Select-Object -First 1
