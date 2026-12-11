@@ -1,4 +1,6 @@
 import { consentFor, sectionValues } from './portal-privacy-test-data.mjs';
+import { syntheticPdf } from './synthetic-pdf.mjs';
+import { setTimeout as wait } from 'node:timers/promises';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 
@@ -67,12 +69,14 @@ for (const invalid of invalidFiles) {
 
 const idempotencyKey = `e2e-${randomUUID()}`;
 const bankReference = `E2E-${randomUUID()}`;
+const paidAt = new Date(Date.now() - 60_000).toISOString();
 const reports = await Promise.all(Array.from({ length: 10 }, () => reportPayment({
   invoiceId: invoice.id,
   amount: invoice.balance,
   method: method.code,
   bankReference,
   idempotencyKey,
+  paidAt,
   token: customer.accessToken,
 })));
 assert.equal(new Set(reports.map((item) => item.id)).size, 1, 'La idempotencia produjo más de un pago.');
@@ -111,21 +115,30 @@ async function login(email, password) {
   return api('/auth/login', { method: 'POST', json: { email, password } });
 }
 
-async function reportPayment({ invoiceId, amount, method, bankReference, idempotencyKey, token }) {
-  const response = await rawManualReport({
-    invoiceId, amount, method, bankReference, idempotencyKey, token,
-    file: { name: 'comprobante-e2e.jpg', type: 'image/jpeg', bytes: Buffer.from([0xff, 0xd8, 0xff, 0x00, 0xff, 0xd9]) },
-  });
+async function reportPayment(fields) {
+  const report = {
+    ...fields,
+    file: { name: 'comprobante-e2e.pdf', type: 'application/pdf', bytes: syntheticPdf('Pago local JB') },
+  };
+  let response = await rawManualReport(report);
+  if (response.status === 429) {
+    const seconds = Number(response.headers.get('Retry-After'));
+    if (seconds > 0 && seconds <= 60) {
+      await response.body?.cancel();
+      await wait((seconds + 1) * 1000);
+      response = await rawManualReport(report);
+    }
+  }
   if (!response.ok) throw new Error(`POST manual-report: HTTP ${response.status} ${await response.text()}`);
   return response.json();
 }
 
-function rawManualReport({ invoiceId, amount, method, bankReference, idempotencyKey, token, file }) {
+function rawManualReport({ invoiceId, amount, method, bankReference, idempotencyKey, token, file, paidAt = new Date(Date.now() - 60_000).toISOString() }) {
   const form = new FormData();
   form.set('authorized','true'); form.set('policyVersion',policy.policyVersion);
   form.set('method', method);
   form.set('amount', String(amount));
-  form.set('paidAt', new Date(Date.now() - 60_000).toISOString());
+  form.set('paidAt', paidAt);
   form.set('bankReference', bankReference);
   form.set('idempotencyKey', idempotencyKey);
   form.set('receipt', new Blob([file.bytes], { type: file.type }), file.name);
