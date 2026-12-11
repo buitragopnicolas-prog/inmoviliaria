@@ -244,6 +244,15 @@ jobs:
           JB_TEST_COVERAGE=1 NODE_V8_COVERAGE="$GITHUB_WORKSPACE/coverage/tmp" node scripts/skyline-edge.mjs
           npx --no-install c8 report --merge-async
           node scripts/normalize-lcov.mjs
+      - name: Save coverage for an independent Sonar analysis of this revision
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: sonar-coverage-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            coverage/lcov.info
+            coverage/python.xml
+          if-no-files-found: error
+          retention-days: 7
       - name: Save manual payment E2E evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
