@@ -24,7 +24,15 @@ fi
 # Protected server configuration, independent of the checked-out release.
 # Fail before building images, modifying secrets or applying migrations.
 export PATH="/opt/asesoria-inmobiliaria/sonar/runtime/bin:$PATH"
-node --env-file=/etc/asesoria-inmobiliaria/sonar.env "$repo/scripts/sonar-gate.mjs" "$release"
+local_dev=false
+if [[ -s /etc/asesoria-inmobiliaria/dev-signer.pub ]]; then
+  [[ "$stage" == prod ]] || { echo 'Este nodo es exclusivo de producción.' >&2; exit 1; }
+  local_dev=true
+  node /opt/asesoria-inmobiliaria/guards/dev-proof.mjs "$release" /etc/asesoria-inmobiliaria/manual-payments.json /opt/asesoria-inmobiliaria/payments/bancolombia-breb.jpeg
+  node /opt/asesoria-inmobiliaria/guards/github-approval.mjs "$release" "${JB_PRODUCTION_RUN:?}" "${JB_PRODUCTION_ATTEMPT:?}"
+else
+  node --env-file=/etc/asesoria-inmobiliaria/sonar.env "$repo/scripts/sonar-gate.mjs" "$release"
+fi
 if [[ "$stage" == prod ]]; then
   python3 "$repo/scripts/backup-production.py" verify "$release" "${INMO_PRODUCTION_BACKUP_RECEIPT:-}"
 fi
@@ -69,10 +77,17 @@ if (config.apiVersion !== 'v1' || config.kind !== 'ConfigMap' || config.metadata
     config.data.MANUAL_PAYMENT_QR_IMAGE_URL !== '/payments/bancolombia-breb.jpeg') {
   throw new Error('El parche protegido solo admite configuración de pagos manuales autorizados.');
 }
+const patches = [{target: {kind: 'ConfigMap', name: 'asesoria-config'}, path: configPath}];
+if (stage === 'prod' && fs.existsSync('/etc/asesoria-inmobiliaria/dev-signer.pub')) {
+  patches.push({target:{kind:'Deployment',name:'web'},patch:JSON.stringify([
+    {op:'add',path:'/spec/template/spec/volumes/-',value:{name:'payment-qr',configMap:{name:'jb-payment-qr'}}},
+    {op:'add',path:'/spec/template/spec/containers/0/volumeMounts/-',value:{name:'payment-qr',mountPath:'/app/apps/web/public/payments',readOnly:true}}
+  ])});
+}
 fs.writeFileSync(`${overlay}/kustomization.yaml`, JSON.stringify({
   apiVersion: 'kustomize.config.k8s.io/v1beta1', kind: 'Kustomization',
   resources: [path.relative(overlay, `${repo}/k8s/overlays/${stage}`)],
-  patches: [{target: {kind: 'ConfigMap', name: 'asesoria-config'}, path: configPath}],
+  patches,
 }));
 NODE
 payment_fingerprint="$(sha256sum "$payment_config" "$qr_asset" | sha256sum | cut -d' ' -f1)"
@@ -104,6 +119,8 @@ if [[ "$stage" == prod ]]; then
     exit 1
   fi
   node "$repo/scripts/payment-config-policy.mjs" "$manifest"
+fi
+if [[ "$stage" == prod && "$local_dev" == false ]]; then
   if [[ ! -f /var/lib/asesoria-inmobiliaria-dev/verified-manual-payment-config-sha ]] ||
      [[ "$(cat /var/lib/asesoria-inmobiliaria-dev/verified-manual-payment-config-sha)" != "$payment_fingerprint" ]]; then
     echo 'Los datos de pagos o el QR no coinciden con los verificados en dev.' >&2
@@ -121,7 +138,7 @@ if [[ "$stage" == prod ]]; then
   fi
 fi
 
-if [[ "$stage" == prod ]]; then
+if [[ "$stage" == prod && "$local_dev" == false ]]; then
   echo "Construyendo $tag para $stage"
   docker build -f "$repo/apps/api/Dockerfile" -t "$api_image" "$repo"
   docker build -f "$repo/apps/web/Dockerfile" \
@@ -130,6 +147,9 @@ if [[ "$stage" == prod ]]; then
   docker save "$web_image" | ctr -n k8s.io images import -
 fi
 
+if [[ "$local_dev" == true ]]; then
+  kubectl -n "$namespace" create configmap jb-payment-qr --from-file=bancolombia-breb.jpeg="$qr_asset" --dry-run=client -o yaml | kubectl apply -f -
+fi
 kubectl apply -f "$manifest" -l deployment-phase=config
 pull_policy=IfNotPresent
 if [[ "$stage" == dev ]]; then
@@ -140,6 +160,8 @@ if [[ "$stage" == dev ]]; then
   pull_policy=Never
 fi
 job_name="asesoria-migrate-$(date +%s)"
+migration_secret=asesoria-secrets
+if [[ "$local_dev" == true ]]; then migration_secret=jb-migrator; fi
 cat > "$job_file" <<EOF
 apiVersion: batch/v1
 kind: Job
@@ -163,7 +185,7 @@ spec:
           command: ["npm", "run", "db:migrate", "-w", "@inmobiliaria/api"]
           envFrom:
             - configMapRef: { name: asesoria-config }
-            - secretRef: { name: asesoria-secrets }
+            - secretRef: { name: $migration_secret }
 EOF
 kubectl apply -f "$job_file"
 if ! kubectl -n "$namespace" wait --for=condition=complete "job/$job_name" --timeout=600s; then

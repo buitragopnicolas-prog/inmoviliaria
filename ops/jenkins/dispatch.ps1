@@ -29,6 +29,7 @@ if ($LASTEXITCODE -ne 0) { throw 'Falta el acceso de Git para este repositorio e
 $password = $auth | Where-Object { $_ -like 'password=*' } | Select-Object -First 1
 if (!$password) { throw 'El gestor de Git no devolvió una credencial.' }
 $headers.Authorization = 'Bearer ' + $password.Substring(9)
+$localMode = Test-Path -LiteralPath (Join-Path $PSScriptRoot 'local-promotion.json')
 function Get-GitHub([string]$path) {
     Invoke-RestMethod -Uri "$api/$path" -Headers $headers -TimeoutSec 30
 }
@@ -43,9 +44,20 @@ if ($Mode -eq 'check') {
     }
     # The previous DEV VPS is reserved exclusively for production.
     $null = Get-GitHub 'contents/.github/workflows/jenkins-check.yml?ref=main'
-    $env:JB_DEV_VPS_HOST = (Get-GitHub 'actions/variables/JB_DEV_VPS_HOST').value
-    $env:JB_PROD_VPS_HOST = (Get-GitHub 'actions/variables/JB_PROD_VPS_HOST').value
-    $null = & (Join-Path $PSScriptRoot 'resolve-target.ps1') -Target $target
+    if ($localMode) {
+        if ($head -cne $sha) { throw 'Esta promoción exige el commit actual de main.' }
+        $env:GH_TOKEN = $password.Substring(9)
+        $env:GH_PROMPT_DISABLED = '1'
+        if ($target -eq 'dev') {
+            & node (Join-Path $PSScriptRoot 'ops/jenkins/local-release.mjs') dev $sha
+            exit $LASTEXITCODE
+        }
+        $target = 'prod-local'
+    } else {
+        $env:JB_DEV_VPS_HOST = (Get-GitHub 'actions/variables/JB_DEV_VPS_HOST').value
+        $env:JB_PROD_VPS_HOST = (Get-GitHub 'actions/variables/JB_PROD_VPS_HOST').value
+        $null = & (Join-Path $PSScriptRoot 'resolve-target.ps1') -Target $target
+    }
 }
 $payload = @{ref=$ref; inputs=@{target=$target; sha=$sha}; return_run_details=$true} | ConvertTo-Json -Compress
 # Never retry a POST: the dispatch may already have been accepted.
@@ -56,6 +68,7 @@ Write-Output "GitHub Actions: https://github.com/$repo/actions/runs/$id"
 Write-Output "Solicitud: $target / $sha"
 $deadline = [DateTime]::UtcNow.AddHours(3)
 $failures = 0
+$sent = $false
 do {
     try {
         $status = Get-GitHub "actions/runs/$id"
@@ -65,8 +78,18 @@ do {
         Start-Sleep -Seconds 10
         continue
     }
+    if ($target -eq 'prod-local' -and !$sent -and $status.status -eq 'in_progress') {
+        $attempt = [string]$status.run_attempt
+        $jobs = (Get-GitHub "actions/runs/$id/attempts/$attempt/jobs?per_page=100").jobs
+        if ($jobs | Where-Object { $_.name -ceq 'Publicar desde Jenkins local' -and $_.status -eq 'in_progress' }) {
+            $sent = $true
+            & node (Join-Path $PSScriptRoot 'ops/jenkins/local-release.mjs') prod $sha $id $attempt
+            if ($LASTEXITCODE -ne 0) { throw 'El VPS no completó la publicación. Revisar la ejecución antes de reintentar.' }
+        }
+    }
     if ($status.status -eq 'completed') {
         if ($status.conclusion -ne 'success') { throw "GitHub terminó con resultado $($status.conclusion)." }
+        if ($target -eq 'prod-local' -and !$sent) { throw 'La ejecución terminó sin entregar esa versión al VPS.' }
         Write-Output "GitHub completó la ejecución $id correctamente."
         exit 0
     }

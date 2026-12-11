@@ -36,6 +36,10 @@ Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'jobs.groovy') -Destination (Joi
 foreach ($file in 'dispatch.ps1','resolve-target.ps1','start.ps1') {
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot $file) -Destination (Join-Path $root $file)
 }
+$operator = Join-Path $root 'ops/jenkins'
+$null = New-Item -ItemType Directory -Force $operator,(Join-Path $root 'scripts')
+Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'local-release.mjs') -Destination $operator
+Copy-Item -LiteralPath (Join-Path $PSScriptRoot '../../scripts/sonar-gate.mjs') -Destination (Join-Path $root 'scripts')
 @{java=$Java; gitDir=$gitDir; checkRef=$CheckRef} | ConvertTo-Json | Set-Content -Encoding UTF8 (Join-Path $root 'settings.json')
 $launcher = Join-Path $root 'start.ps1'
 $psExe = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
