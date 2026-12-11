@@ -10,7 +10,7 @@ on:
         description: Entorno para desplegar después de validar
         required: true
         type: choice
-        options: [check, dev, prod]
+        options: [check, dev, prod, prod-local]
       sha:
         description: SHA completo en main
         required: true
@@ -25,7 +25,7 @@ jobs:
     uses: ./.github/workflows/jenkins-check.yml
 
   deployment-target:
-    if: github.event_name == 'workflow_dispatch' && inputs.target != 'check'
+    if: github.event_name == 'workflow_dispatch' && (inputs.target == 'dev' || inputs.target == 'prod')
     runs-on: ubuntu-24.04
     outputs:
       host: ${{ steps.destination.outputs.host }}
@@ -112,6 +112,11 @@ jobs:
           [[ "$DEPLOY_SHA" =~ ^[a-f0-9]{40}$ ]]
           [[ "$(git rev-parse HEAD)" == "$DEPLOY_SHA" ]]
           git merge-base --is-ancestor "$DEPLOY_SHA" origin/main
+      - name: Require the reviewed main revision for local promotion
+        if: github.event_name == 'workflow_dispatch' && inputs.target == 'prod-local'
+        env:
+          DEPLOY_SHA: ${{ inputs.sha }}
+        run: test "$DEPLOY_SHA" = "$GITHUB_SHA"
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
           node-version: '24'
@@ -277,11 +282,11 @@ jobs:
           docker build -f apps/api/Dockerfile -t asesoria-inmobiliaria-api:ci .
           docker build -f apps/web/Dockerfile --build-arg NEXT_PUBLIC_API_URL=https://dev.asesoriainmobiliariajb.com -t asesoria-inmobiliaria-web:ci .
       - name: Production security gate
-        if: github.event_name == 'workflow_dispatch' && inputs.target == 'prod'
+        if: github.event_name == 'workflow_dispatch' && (inputs.target == 'prod' || inputs.target == 'prod-local')
         run: npm audit --audit-level=high
 
       - name: Require Sonar configuration
-        if: github.event_name != 'pull_request'
+        if: github.event_name != 'pull_request' && vars.JB_DEV_SIGNER == ''
         env:
           SONAR_HOST_URL: ${{ vars.SONAR_HOST_URL }}
           SONAR_PROJECT_KEY: ${{ vars.SONAR_PROJECT_KEY }}
@@ -289,7 +294,7 @@ jobs:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
         run: node scripts/sonar-gate.mjs --check-config
       - name: Sonar analysis and mandatory quality gate
-        if: github.event_name != 'pull_request'
+        if: github.event_name != 'pull_request' && vars.JB_DEV_SIGNER == ''
         uses: SonarSource/sonarqube-scan-action@fd88b7d7ccbaefd23d8f36f73b59db7a3d246602 # v6
         env:
           SONAR_HOST_URL: ${{ vars.SONAR_HOST_URL }}
@@ -304,7 +309,7 @@ jobs:
             -Dsonar.qualitygate.wait=true
             -Dsonar.qualitygate.timeout=600
       - name: Verify Sonar approval for the release commit
-        if: github.event_name != 'pull_request'
+        if: github.event_name != 'pull_request' && vars.JB_DEV_SIGNER == ''
         env:
           SONAR_HOST_URL: ${{ vars.SONAR_HOST_URL }}
           SONAR_PROJECT_KEY: ${{ vars.SONAR_PROJECT_KEY }}
@@ -312,6 +317,49 @@ jobs:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
           DEPLOY_SHA: ${{ github.event_name == 'workflow_dispatch' && inputs.sha || github.sha }}
         run: node scripts/sonar-gate.mjs "$DEPLOY_SHA"
+
+      - name: Verify signed local DEV and Sonar approval
+        if: github.event_name != 'pull_request' && (vars.JB_DEV_SIGNER != '' || inputs.target == 'prod-local')
+        env:
+          JB_DEV_SIGNER: ${{ vars.JB_DEV_SIGNER }}
+          DEPLOY_SHA: ${{ github.event_name == 'workflow_dispatch' && inputs.sha || github.sha }}
+        run: |
+          test -n "$JB_DEV_SIGNER"
+          for attempt in $(seq 1 24); do
+            if node ops/jenkins/dev-proof.mjs "$DEPLOY_SHA"; then exit 0; fi
+            sleep 30
+          done
+          exit 1
+
+  deploy-prod-local:
+    name: Publicar desde Jenkins local
+    if: github.event_name == 'workflow_dispatch' && inputs.target == 'prod-local' && inputs.sha == github.sha && github.ref == 'refs/heads/main'
+    needs: [validate, backup-failure-gates]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    environment:
+      name: production
+      url: https://asesoriainmobiliariajb.com
+    concurrency:
+      group: inmobiliaria-production
+      cancel-in-progress: false
+    steps:
+      - name: Wait for the approved run, production E2E and public page
+        env:
+          DEPLOY_SHA: ${{ inputs.sha }}
+        run: |
+          base=https://asesoriainmobiliariajb.com
+          for attempt in $(seq 1 210); do
+            if curl -fsS --max-time 10 "$base/.well-known/jb-release?run=$GITHUB_RUN_ID" -o "$RUNNER_TEMP/receipt" 2>/dev/null &&
+               jq -e --arg sha "$DEPLOY_SHA" --arg run "$GITHUB_RUN_ID" --arg attempt "$GITHUB_RUN_ATTEMPT" +                 '.sha == $sha and .run == $run and .attempt == $attempt' "$RUNNER_TEMP/receipt" >/dev/null; then
+              curl -fsS --max-time 20 "$base/api/health/ready" | jq -e '.status == "ok"'
+              curl -fsS --max-time 20 "$base/" -o "$RUNNER_TEMP/home"
+              grep -Fq 'data-portada="editorial-jb"' "$RUNNER_TEMP/home"
+              exit 0
+            fi
+            sleep 12
+          done
+          exit 1
 
   deploy-dev:
     needs: [validate, deployment-target]

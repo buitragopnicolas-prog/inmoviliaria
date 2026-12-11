@@ -277,3 +277,16 @@ La validación de DEV abarca la migración, la disponibilidad de la API y la web
 El operador inicia la validación o la promoción desde Jenkins LTS en su equipo. Un agente Windows solicita la ejecución del flujo de GitHub Actions para un SHA concreto y sigue el ID devuelto hasta conocer su resultado. Los ejecutores de GitHub conservan las pruebas y los controles del entorno. El controlador local escucha en loopback.
 
 El flujo propuesto en GitHub mantiene CI en los pushes a main y exige una solicitud explícita para desplegar. La promoción comprueba que DEV y producción resuelven a servidores distintos. La primera publicación de JB en el VPS de producción sigue pendiente de preparar los accesos y la promoción entre entornos. [Operación de Jenkins](../ops/jenkins/README.md)
+
+
+### Preparación de producción y decisión de privacidad del 10 de diciembre de 2026
+
+JB decidió mantener local la política adaptada. La publicación de la aplicación y la prueba de conciliación con datos sintéticos en producción quedan pendientes de la adopción de una política y la aprobación del SHA. El dominio público muestra mantenimiento con HTTP 503. La web, el login y la API comercial permanecen cerrados.
+
+Se emitió el certificado de Let's Encrypt para el dominio principal y `www` por TLS-ALPN-01 en TCP 443. Nginx conserva la IP de origen y dirige la validación del certificado a un puerto de loopback. `www` responde 301 al dominio principal. El servicio de renovación terminó correctamente y el temporizador de systemd quedó habilitado. La fecha de caducidad del certificado emitido es el 11 de marzo de 2027, 02:19 UTC. [Dominio de producción](https://asesoriainmobiliariajb.com/)
+
+El nodo exclusivo de producción quedó `Ready`. PostgreSQL, MinIO y ClamAV están disponibles dentro del clúster. Los volúmenes usan la política `Retain` y las credenciales de infraestructura se separaron de las de la aplicación. La restauración de comprobación reprodujo la base inicial con cero tablas públicas y los 39 archivos de metadatos de MinIO. Este respaldo de infraestructura precede al respaldo obligatorio de una publicación. En la comprobación no había despliegues de la web o de la API ni un Ingress público de JB.
+
+DEV local ejecutó la revisión `8803a96de090e7fe58e0d8a8f5001ad592c73662`. Se comprobaron seis rutas, el QR autorizado y cinco recorridos de reporte y conciliación de pagos. En Edge se probaron los filtros durante la carga, el mantenimiento del foco, Motion, movimiento reducido, las galerías, los pines y el acceso a PDF privados. Sonar aprobó la revisión con 92,4 % de cobertura de código nuevo y todas las condiciones evaluadas. [Preparación de la promoción desde Jenkins](https://github.com/buitragopnicolas-prog/inmoviliaria/pull/39)
+
+Al terminar la preparación se retiró la llave SSH temporal del VPS. Una conexión nueva con esa llave fue rechazada y se eliminó la copia privada del equipo. El acceso de despliegue permanente y la aprobación de producción siguen pendientes de activación.

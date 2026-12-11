@@ -27,3 +27,5 @@ jobs:
       - name: Comprobar scripts y rutas de promoción
         shell: powershell
         run: ./ops/jenkins/test.ps1
+      - name: Comprobar firmas y aprobaciones de producción
+        run: node --test ops/jenkins/dev-proof.test.mjs

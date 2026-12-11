@@ -8,7 +8,11 @@ flock 9
 repo="$(cd "$(dirname "$0")/.." && pwd)"
 [[ "$(git -C "$repo" rev-parse HEAD)" == "$release" ]]
 export PATH="/opt/asesoria-inmobiliaria/sonar/runtime/bin:$PATH"
-node --env-file=/etc/asesoria-inmobiliaria/sonar.env /opt/asesoria-inmobiliaria/sonar/sonar-gate.mjs "$release"
+if [[ -s /etc/asesoria-inmobiliaria/dev-signer.pub ]]; then
+  node /opt/asesoria-inmobiliaria/guards/dev-proof.mjs "$release" /etc/asesoria-inmobiliaria/manual-payments.json /opt/asesoria-inmobiliaria/payments/bancolombia-breb.jpeg
+else
+  node --env-file=/etc/asesoria-inmobiliaria/sonar.env /opt/asesoria-inmobiliaria/sonar/sonar-gate.mjs "$release"
+fi
 for component in api web; do
   image="$(kubectl -n asesoria-inmobiliaria get deploy "$component" -o jsonpath='{.spec.template.spec.containers[0].image}')"
   [[ "$image" == "asesoria-inmobiliaria-$component:prod-$release" ]] || { echo 'Producción no ejecuta el SHA solicitado.' >&2; exit 1; }
