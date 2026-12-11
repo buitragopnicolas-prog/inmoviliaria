@@ -271,3 +271,9 @@ La firma se llama **PINLAW Asesoría Jurídica**. El encabezado, Servicios y el 
 El video de 19 segundos muestra el catálogo en un teléfono, el pie de página, el paso a una ficha y la apertura y cierre de la galería. En pantallas táctiles, los cerros, la ciudad y los tejados se componen en capas CSS en el layout persistente. El contenido conserva su opacidad al navegar. Los navegadores compatibles desplazan ligeramente las capas con el scroll. La preferencia de movimiento reducido deja la composición estática.
 
 La validación de DEV abarca la migración, la disponibilidad de la API y la web y la prueba pública de PINLAW. El proyecto sigue abierto. La política de datos y la conexión con el proveedor de IA mantienen sus estados documentados por entorno.
+
+## Orquestación local de despliegues · 10 de diciembre de 2026
+
+El operador inicia la validación o la promoción desde Jenkins LTS en su equipo. Un agente Windows solicita la ejecución del flujo de GitHub Actions para un SHA concreto y sigue el ID devuelto hasta conocer su resultado. Los ejecutores de GitHub conservan las pruebas y los controles del entorno. El controlador local escucha en loopback.
+
+El flujo propuesto en GitHub mantiene CI en los pushes a main y exige una solicitud explícita para desplegar. La promoción comprueba que DEV y producción resuelven a servidores distintos. La primera publicación de JB en el VPS de producción sigue pendiente de preparar los accesos y la promoción entre entornos. [Operación de Jenkins](../ops/jenkins/README.md)

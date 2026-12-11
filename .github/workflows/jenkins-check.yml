@@ -1,0 +1,29 @@
+name: Jenkins local
+on:
+  workflow_call:
+  pull_request:
+    paths:
+      - 'ops/jenkins/**'
+      - '.github/workflows/jenkins-check.yml'
+      - '.github/workflows/pipeline.yml'
+  push:
+    branches: [codex/jenkins-local]
+    paths:
+      - 'ops/jenkins/**'
+      - '.github/workflows/jenkins-check.yml'
+      - '.github/workflows/pipeline.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: windows-2025
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - name: Comprobar scripts y rutas de promoción
+        shell: powershell
+        run: ./ops/jenkins/test.ps1
