@@ -10,7 +10,7 @@ on:
         description: Entorno para desplegar después de validar
         required: true
         type: choice
-        options: [dev, prod]
+        options: [check, dev, prod]
       sha:
         description: SHA completo en main
         required: true
@@ -20,7 +20,34 @@ permissions:
   contents: read
 
 jobs:
+  verify-orchestrator:
+    if: github.event_name == 'workflow_dispatch' && inputs.target == 'check'
+    uses: ./.github/workflows/jenkins-check.yml
+
+  deployment-target:
+    if: github.event_name == 'workflow_dispatch' && inputs.target != 'check'
+    runs-on: ubuntu-24.04
+    outputs:
+      host: ${{ steps.destination.outputs.host }}
+    steps:
+      - name: Require main
+        run: test "$GITHUB_REF" = refs/heads/main
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - name: Resolve distinct DEV and production hosts
+        id: destination
+        shell: pwsh
+        env:
+          JB_DEV_VPS_HOST: ${{ vars.JB_DEV_VPS_HOST }}
+          JB_PROD_VPS_HOST: ${{ vars.JB_PROD_VPS_HOST }}
+          DESTINO: ${{ inputs.target }}
+        run: |
+          $destination = ./ops/jenkins/resolve-target.ps1 -Target $env:DESTINO
+          "host=$destination" >> $env:GITHUB_OUTPUT
+
   backup-failure-gates:
+    if: github.event_name != 'workflow_dispatch' || inputs.target != 'check'
     name: backup-failure-gates
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -50,6 +77,7 @@ jobs:
           retention-days: 7
 
   validate:
+    if: github.event_name != 'workflow_dispatch' || inputs.target != 'check'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
@@ -277,8 +305,8 @@ jobs:
         run: node scripts/sonar-gate.mjs "$DEPLOY_SHA"
 
   deploy-dev:
-    needs: validate
-    if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.target == 'dev')
+    needs: [validate, deployment-target]
+    if: github.event_name == 'workflow_dispatch' && inputs.target == 'dev'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     environment:
@@ -325,7 +353,7 @@ jobs:
         env:
           JB_DEV_TEST_ACCOUNTS: ${{ secrets.JB_DEV_TEST_ACCOUNTS }}
           JB_DEV_RECLAIM_SHA: ${{ vars.JB_DEV_RECLAIM_SHA }}
-          VPS_HOST: ${{ vars.VPS_HOST }}
+          VPS_HOST: ${{ needs.deployment-target.outputs.host }}
           VPS_USER: ${{ vars.VPS_USER }}
           VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
           DEPLOY_SHA: ${{ github.event_name == 'workflow_dispatch' && inputs.sha || github.sha }}
@@ -361,7 +389,7 @@ jobs:
             "$VPS_USER@$VPS_HOST" "$DEPLOY_SHA"
 
   deploy-prod:
-    needs: [validate, backup-failure-gates]
+    needs: [validate, backup-failure-gates, deployment-target]
     if: github.event_name == 'workflow_dispatch' && inputs.target == 'prod'
     runs-on: ubuntu-24.04
     environment:
@@ -377,7 +405,7 @@ jobs:
           persist-credentials: false
       - name: SSH verified backup, reviewed SHA deployment and mandatory production E2E
         env:
-          VPS_HOST: ${{ vars.VPS_HOST }}
+          VPS_HOST: ${{ needs.deployment-target.outputs.host }}
           VPS_USER: ${{ vars.VPS_USER }}
           VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
           DEPLOY_SHA: ${{ inputs.sha }}
